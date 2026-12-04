@@ -1,22 +1,30 @@
-# .github/workflows/build-image.yml
+# .github/workflows/build-claude-image.yml
 #
-# Baut das Claude-Code-Sandbox-Image mit Podman und pusht es nach GHCR.
-# Die Claude-Version steht in der Datei .claude-version (z. B. "2.1.331"),
-# damit Renovate/Dependabot sie per PR hochziehen kann.
+# Baut die Sandbox-Images mit ./build.sh – genau wie lokal – und pusht sie nach GHCR:
+#   claude-code       Dockerfile        Ubuntu + Claude Code
+#   claude-code-rust  Dockerfile.rust   + Rust, Trunk, wasm-bindgen, wasm-opt, Node, Playwright
+#   claude-code-port  Dockerfile.port   + JDK (Temurin) + Maven
+# Alle Versionen stehen in versions.env.
 
-name: Build Claude Code sandbox image
+name: Build Claude Code sandbox images
 
 on:
   push:
     branches: [main]
     paths:
       - Dockerfile
-      - .claude-version
+      - Dockerfile.rust
+      - Dockerfile.port
+      - versions.env
+      - build.sh
       - .github/workflows/**
   pull_request:
     paths:
       - Dockerfile
-      - .claude-version
+      - Dockerfile.rust
+      - Dockerfile.port
+      - versions.env
+      - build.sh
       - .github/workflows/**
   workflow_dispatch:
 
@@ -28,83 +36,47 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: claude-code
-  PLATFORM: linux/amd64
-
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PLATFORM: linux/amd64
     steps:
       - name: Checkout
         # v6.0.3+ erkennt SHA-256-Repositories (64-stellige Commit-IDs)
         uses: actions/checkout@v6
 
-      - name: Read versions and compute image reference
-        id: meta
+      - name: Set image prefix and tag
         run: |
-          set -euo pipefail
-          version="$(tr -d '[:space:]' < .claude-version)"
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Ungültige Version in .claude-version: '$version'" >&2
-            exit 1
-          fi
-          owner="${GITHUB_REPOSITORY_OWNER,,}"   # GHCR verlangt Kleinbuchstaben
-          image="${REGISTRY}/${owner}/${IMAGE_NAME}"
-          echo "version=${version}"         >> "$GITHUB_OUTPUT"
-          echo "image=${image}"             >> "$GITHUB_OUTPUT"
-          echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "IMAGE_PREFIX=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+          echo "TAG=sha-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
 
       - name: Show Podman version
         run: podman --version
 
-      - name: Build image
-        run: |
-          set -euo pipefail
-          podman build \
-            --platform "${PLATFORM}" \
-            --build-arg CLAUDE_VERSION="${{ steps.meta.outputs.version }}" \
-            --label org.opencontainers.image.source="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            --label org.opencontainers.image.revision="${GITHUB_SHA}" \
-            --label org.opencontainers.image.version="${{ steps.meta.outputs.version }}" \
-            -t "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}" \
-            -t "${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.short_sha }}" \
-            .
+      - name: Build images
+        run: bash ./build.sh all
 
-      - name: Smoke test
-        run: |
-          set -euo pipefail
-          out="$(podman run --rm --entrypoint claude \
-            "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}" --version)"
-          echo "$out"
-          grep -q "${{ steps.meta.outputs.version }}" <<< "$out"
-          # Läuft als UID 1000?
-          test "$(podman run --rm --entrypoint id \
-            "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}" -u)" = "1000"
+      - name: Smoke tests
+        run: bash ./build.sh test
 
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | \
-            podman login "${REGISTRY}" -u "${{ github.actor }}" --password-stdin
+            podman login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-      - name: Push image
+      - name: Push images
         if: github.event_name != 'pull_request'
-        run: |
-          set -euo pipefail
-          podman push "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}"
-          podman push "${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.short_sha }}"
+        run: bash ./build.sh push
 
       - name: Summary
         if: github.event_name != 'pull_request'
         run: |
           {
-            echo "### Image gepusht"
-            echo ""
+            echo "### Images gepusht"
             echo '```'
-            echo "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}"
+            bash ./build.sh tags
             echo '```'
-            echo ""
-            echo "Start: \`openshell sandbox create --from ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }} -- claude\`"
           } >> "$GITHUB_STEP_SUMMARY"

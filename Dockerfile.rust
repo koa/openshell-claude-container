@@ -1,0 +1,81 @@
+# Rust + Yew/WASM-Tooling + Node + Playwright (Chromium)
+# Baut auf dem Basis-Image (Ubuntu + Claude Code) auf.
+
+# Default passt zu ./build.sh (lokale Builds); CI überschreibt ihn.
+ARG BASE_IMAGE=localhost/claude-code:dev
+FROM ${BASE_IMAGE}
+
+USER root
+# Hinweis: Alle RUN-Befehle sind POSIX-sh-kompatibel (kein SHELL/bash nötig),
+# weil Podman im OCI-Format die SHELL-Anweisung ignoriert. Downloads gehen
+# deshalb erst in Dateien statt in Pipes (kein pipefail in /bin/sh).
+
+ARG RUST_VERSION
+ARG TRUNK_VERSION
+ARG WASM_BINDGEN_VERSION
+ARG BINARYEN_VERSION
+ARG NODE_VERSION
+ARG PLAYWRIGHT_VERSION
+
+RUN : "${RUST_VERSION:?Build-Arg RUST_VERSION fehlt}" \
+      "${TRUNK_VERSION:?Build-Arg TRUNK_VERSION fehlt}" \
+      "${WASM_BINDGEN_VERSION:?Build-Arg WASM_BINDGEN_VERSION fehlt}" \
+      "${BINARYEN_VERSION:?Build-Arg BINARYEN_VERSION fehlt}" \
+      "${NODE_VERSION:?Build-Arg NODE_VERSION fehlt}" \
+      "${PLAYWRIGHT_VERSION:?Build-Arg PLAYWRIGHT_VERSION fehlt}"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential pkg-config libssl-dev xz-utils unzip jq openssh-client \
+    && rm -rf /var/lib/apt/lists/*
+
+# --- Rust ---------------------------------------------------------------
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:$PATH
+
+RUN curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/rustup-init.sh https://sh.rustup.rs \
+ && sh /tmp/rustup-init.sh -y \
+      --no-modify-path --profile minimal \
+      --default-toolchain "${RUST_VERSION}" \
+      --component clippy,rustfmt,rust-src \
+ && rm -f /tmp/rustup-init.sh \
+ && rustup target add wasm32-unknown-unknown
+
+# Trunk (Yew-Build) und wasm-bindgen-cli vorinstallieren, damit Trunk zur
+# Laufzeit nichts herunterladen muss (Sandbox-Netzwerk ist eingeschränkt).
+RUN cargo install --locked trunk --version "${TRUNK_VERSION}" \
+ && cargo install --locked wasm-bindgen-cli --version "${WASM_BINDGEN_VERSION}" \
+ && rm -rf "${CARGO_HOME}/registry" "${CARGO_HOME}/git"
+
+# wasm-opt (binaryen) für Release-Builds
+RUN curl -fsSL -o /tmp/binaryen.tar.gz \
+      "https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN_VERSION}/binaryen-version_${BINARYEN_VERSION}-x86_64-linux.tar.gz" \
+ && tar -xzf /tmp/binaryen.tar.gz -C /opt \
+ && rm -f /tmp/binaryen.tar.gz \
+ && ln -s "/opt/binaryen-version_${BINARYEN_VERSION}/bin/wasm-opt" /usr/local/bin/wasm-opt
+
+# --- Node.js (mit Checksummen-Prüfung) ------------------------------------
+RUN cd /tmp \
+ && curl -fsSLO "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
+ && curl -fsSLO "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt" \
+ && grep " node-v${NODE_VERSION}-linux-x64.tar.xz\$" SHASUMS256.txt | sha256sum -c - \
+ && tar -xJf "node-v${NODE_VERSION}-linux-x64.tar.xz" -C /usr/local --strip-components=1 --no-same-owner \
+ && rm -f node-v*.tar.xz SHASUMS256.txt \
+ && corepack enable
+
+# --- Playwright + Chromium -------------------------------------------------
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN npx -y "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium \
+ && rm -rf /root/.npm \
+ && chmod -R a+rX /ms-playwright \
+ && chrome="$(find /ms-playwright -type f -name chrome -path '*chrome-linux*' | head -n1)" \
+ && test -n "$chrome" \
+ && ln -s "$chrome" /usr/local/bin/chromium
+# Für Angular/Karma und andere Tools, die einen Chrome suchen
+ENV CHROME_BIN=/usr/local/bin/chromium
+
+# User 1000 darf Toolchains/Caches nutzen (cargo registry, rustup components)
+RUN chown -R 1000:1000 "${RUSTUP_HOME}" "${CARGO_HOME}"
+
+USER 1000:1000
+WORKDIR /home/agent
