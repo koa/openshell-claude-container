@@ -38,7 +38,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        # v6.0.3+ erkennt SHA-256-Repositories (64-stellige Commit-IDs)
+        uses: actions/checkout@v6
 
       - name: Read versions and compute image reference
         id: meta
