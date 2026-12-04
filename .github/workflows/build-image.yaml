@@ -1,4 +1,4 @@
-# .github/workflows/build-claude-image.yml
+# .github/workflows/build-image.yml
 #
 # Baut das Claude-Code-Sandbox-Image mit Podman und pusht es nach GHCR.
 # Die Claude-Version steht in der Datei .claude-version (z. B. "2.1.331"),
@@ -12,12 +12,12 @@ on:
     paths:
       - Dockerfile
       - .claude-version
-      - .github/workflows/build-claude-image.yml
+      - .github/workflows/build-image.yml
   pull_request:
     paths:
       - Dockerfile
       - .claude-version
-      - .github/workflows/build-claude-image.yml
+      - .github/workflows/build-image.yml
   workflow_dispatch:
 
 permissions:
