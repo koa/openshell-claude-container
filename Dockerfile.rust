@@ -48,10 +48,16 @@ RUN cargo install --locked trunk --version "${TRUNK_VERSION}" \
  && rm -rf "${CARGO_HOME}/registry" "${CARGO_HOME}/git"
 
 # wasm-opt (binaryen) für Release-Builds
-RUN curl -fsSL -o /tmp/binaryen.tar.gz \
-      "https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN_VERSION}/binaryen-version_${BINARYEN_VERSION}-x86_64-linux.tar.gz" \
+# BINARYEN_VERSION ist nur die Nummer, z.B. 133 (Tag "version_133")
+RUN url="https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN_VERSION}/binaryen-version_${BINARYEN_VERSION}-x86_64-linux.tar.gz" \
+ && { curl -fsSL -o /tmp/binaryen.tar.gz "$url" \
+      || { echo "Download fehlgeschlagen: $url" >&2; exit 1; }; } \
+ && curl -fsSL -o /tmp/binaryen.sha256 "${url}.sha256" \
+ && sum="$(cut -d' ' -f1 /tmp/binaryen.sha256)" \
+ && test -n "$sum" \
+ && echo "${sum}  /tmp/binaryen.tar.gz" | sha256sum -c - \
  && tar -xzf /tmp/binaryen.tar.gz -C /opt \
- && rm -f /tmp/binaryen.tar.gz \
+ && rm -f /tmp/binaryen.tar.gz /tmp/binaryen.sha256 \
  && ln -s "/opt/binaryen-version_${BINARYEN_VERSION}/bin/wasm-opt" /usr/local/bin/wasm-opt
 
 # --- Node.js (mit Checksummen-Prüfung) ------------------------------------
@@ -60,8 +66,16 @@ RUN cd /tmp \
  && curl -fsSLO "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt" \
  && grep " node-v${NODE_VERSION}-linux-x64.tar.xz\$" SHASUMS256.txt | sha256sum -c - \
  && tar -xJf "node-v${NODE_VERSION}-linux-x64.tar.xz" -C /usr/local --strip-components=1 --no-same-owner \
- && rm -f node-v*.tar.xz SHASUMS256.txt \
- && corepack enable
+ && rm -f node-v*.tar.xz SHASUMS256.txt
+
+# Corepack (pnpm/yarn-Shims) ist ab Node 25 nicht mehr enthalten.
+# Optional: COREPACK_VERSION in versions.env setzen, sonst nur npm.
+ARG COREPACK_VERSION=
+RUN if [ -n "${COREPACK_VERSION}" ]; then \
+      npm install -g "corepack@${COREPACK_VERSION}" \
+      && corepack enable \
+      && rm -rf /root/.npm; \
+    fi
 
 # --- Playwright + Chromium -------------------------------------------------
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
