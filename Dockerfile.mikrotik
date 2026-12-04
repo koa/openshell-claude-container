@@ -6,6 +6,8 @@ ARG BASE_IMAGE=localhost/claude-code-rust:dev
 FROM ${BASE_IMAGE}
 
 USER root
+# Root-Schritte nicht ins Home von agent schreiben lassen (HOME kommt aus dem Basis-Image)
+ENV HOME=/root
 
 # --- QEMU für MikroTik CHR (x86_64) ----------------------------------------
 # Hinweis: In der Sandbox gibt es kein /dev/kvm -> reine Emulation (TCG), langsam.
@@ -13,5 +15,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       qemu-system-x86 qemu-utils \
     && rm -rf /var/lib/apt/lists/*
 
+# Falls doch etwas im Home von agent gelandet ist: Besitz korrigieren
+RUN chown -R 10001:10001 /home/agent
+ENV HOME=/home/agent
 USER 10001:10001
 WORKDIR /home/agent

@@ -8,6 +8,8 @@ ARG BASE_IMAGE=localhost/claude-code-rust:dev
 FROM ${BASE_IMAGE}
 
 USER root
+# Root-Schritte nicht ins Home von agent schreiben lassen (HOME kommt aus dem Basis-Image)
+ENV HOME=/root
 # Hinweis: Alle RUN-Befehle sind POSIX-sh-kompatibel (kein SHELL/bash nötig),
 # weil Podman im OCI-Format die SHELL-Anweisung ignoriert.
 
@@ -44,5 +46,8 @@ RUN base="https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binarie
 
 ENV PATH=${JAVA_HOME}/bin:${MAVEN_HOME}/bin:$PATH
 
-USER 1000:1000
+# Falls doch etwas im Home von agent gelandet ist: Besitz korrigieren
+RUN chown -R 10001:10001 /home/agent
+ENV HOME=/home/agent
+USER 10001:10001
 WORKDIR /home/agent

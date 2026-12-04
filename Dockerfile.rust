@@ -6,6 +6,8 @@ ARG BASE_IMAGE=localhost/claude-code:dev
 FROM ${BASE_IMAGE}
 
 USER root
+# Root-Schritte nicht ins Home von agent schreiben lassen (HOME kommt aus dem Basis-Image)
+ENV HOME=/root
 # Hinweis: Alle RUN-Befehle sind POSIX-sh-kompatibel (kein SHELL/bash nötig),
 # weil Podman im OCI-Format die SHELL-Anweisung ignoriert. Downloads gehen
 # deshalb erst in Dateien statt in Pipes (kein pipefail in /bin/sh).
@@ -16,8 +18,10 @@ ARG WASM_BINDGEN_VERSION
 ARG BINARYEN_VERSION
 ARG NODE_VERSION
 ARG PLAYWRIGHT_VERSION
+ARG DART_SASS_VERSION
 
 RUN : "${RUST_VERSION:?Build-Arg RUST_VERSION fehlt}" \
+      "${DART_SASS_VERSION:?Build-Arg DART_SASS_VERSION fehlt}" \
       "${TRUNK_VERSION:?Build-Arg TRUNK_VERSION fehlt}" \
       "${WASM_BINDGEN_VERSION:?Build-Arg WASM_BINDGEN_VERSION fehlt}" \
       "${BINARYEN_VERSION:?Build-Arg BINARYEN_VERSION fehlt}" \
@@ -26,6 +30,7 @@ RUN : "${RUST_VERSION:?Build-Arg RUST_VERSION fehlt}" \
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential pkg-config libssl-dev xz-utils unzip jq openssh-client \
+      python3 python3-venv python3-pip iputils-ping \
     && rm -rf /var/lib/apt/lists/*
 
 # --- Rust ---------------------------------------------------------------
@@ -60,6 +65,16 @@ RUN url="https://github.com/WebAssembly/binaryen/releases/download/version_${BIN
  && rm -f /tmp/binaryen.tar.gz /tmp/binaryen.sha256 \
  && ln -s "/opt/binaryen-version_${BINARYEN_VERSION}/bin/wasm-opt" /usr/local/bin/wasm-opt
 
+# dart-sass (Trunk kompiliert SCSS damit; vorinstalliert, damit Trunk nichts lädt)
+# DART_SASS_VERSION ohne "v", z.B. 1.xx.y
+RUN url="https://github.com/sass/dart-sass/releases/download/${DART_SASS_VERSION}/dart-sass-${DART_SASS_VERSION}-linux-x64.tar.gz" \
+ && { curl -fsSL -o /tmp/dart-sass.tar.gz "$url" \
+      || { echo "Download fehlgeschlagen: $url" >&2; exit 1; }; } \
+ && tar -xzf /tmp/dart-sass.tar.gz -C /opt \
+ && rm -f /tmp/dart-sass.tar.gz \
+ && printf '#!/bin/sh\nexec /opt/dart-sass/sass "$@"\n' > /usr/local/bin/sass \
+ && chmod 0755 /usr/local/bin/sass
+
 # --- Node.js (mit Checksummen-Prüfung) ------------------------------------
 RUN cd /tmp \
  && curl -fsSLO "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
@@ -79,6 +94,8 @@ RUN if [ -n "${COREPACK_VERSION}" ]; then \
 
 # --- Playwright + Chromium -------------------------------------------------
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+# Hinweis: Playwright warnt hier, dass kein Projekt installiert ist.
+# Das ist im Image-Build erwartet und harmlos; die Version ist explizit gepinnt.
 RUN npx -y "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium \
  && rm -rf /root/.npm \
  && chmod -R a+rX /ms-playwright \
@@ -88,8 +105,12 @@ RUN npx -y "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium \
 # Für Angular/Karma und andere Tools, die einen Chrome suchen
 ENV CHROME_BIN=/usr/local/bin/chromium
 
-# User 1000 darf Toolchains/Caches nutzen (cargo registry, rustup components)
-RUN chown -R 1000:1000 "${RUSTUP_HOME}" "${CARGO_HOME}"
+# Toolchains/Caches für jede UID beschreibbar machen: OpenShell startet den
+# Workload nicht zwingend als UID 1000 (cargo registry, rustup components).
+RUN chmod -R a+rwX "${RUSTUP_HOME}" "${CARGO_HOME}"
 
-USER 1000:1000
+# Falls doch etwas im Home von agent gelandet ist: Besitz korrigieren
+RUN chown -R 10001:10001 /home/agent
+ENV HOME=/home/agent
+USER 10001:10001
 WORKDIR /home/agent
