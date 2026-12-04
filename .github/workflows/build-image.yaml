@@ -12,12 +12,12 @@ on:
     paths:
       - Dockerfile
       - .claude-version
-      - .github/workflows/build-image.yml
+      - .github/workflows/**
   pull_request:
     paths:
       - Dockerfile
       - .claude-version
-      - .github/workflows/build-image.yml
+      - .github/workflows/**
   workflow_dispatch:
 
 permissions:
