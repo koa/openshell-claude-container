@@ -2,7 +2,7 @@
 # Baut die Sandbox-Images lokal oder in CI – identisch.
 #
 #   ./build.sh                # alle drei bauen (base -> rust -> port)
-#   ./build.sh base|rust|port # nur eine Stufe (setzt vorherige Stufe voraus)
+#   ./build.sh base|rust|port|mikrotik # nur eine Stufe (setzt vorherige Stufe voraus)
 #   ./build.sh test           # Smoke-Tests gegen die gebauten Images
 #   ./build.sh push           # Images pushen (vorher podman login)
 #   ./build.sh tags           # zeigt die Image-Referenzen
@@ -26,6 +26,7 @@ VERSIONS_FILE="${VERSIONS_FILE:-versions.env}"
 BASE_IMG="${IMAGE_PREFIX}/claude-code"
 RUST_IMG="${IMAGE_PREFIX}/claude-code-rust"
 PORT_IMG="${IMAGE_PREFIX}/claude-code-port"
+MIKROTIK_IMG="${IMAGE_PREFIX}/claude-code-mikrotik"
 
 die() { echo "Fehler: $*" >&2; exit 1; }
 
@@ -75,6 +76,7 @@ build_base() {
 }
 build_rust() { build Dockerfile.rust "$RUST_IMG" "$BASE_IMG:$TAG"; }
 build_port() { build Dockerfile.port "$PORT_IMG" "$RUST_IMG:$TAG"; }
+build_mikrotik() { build Dockerfile.mikrotik "$MIKROTIK_IMG" "$RUST_IMG:$TAG"; }
 
 run_in() { "$ENGINE" run --rm --entrypoint bash "$1" -lc "$2"; }
 
@@ -82,28 +84,38 @@ smoke_test() {
   echo "==> Test base"
   run_in "$BASE_IMG:$TAG" "set -e
     claude --version | grep -q '$CLAUDE_VERSION'
-    test \"\$(id -u)\" = 1000"
+    nix --version
+    nix eval --expr '1 + 1' | grep -qx 2
+    test \"\$(id -u)\" = 10001"
 
   echo "==> Test rust"
   run_in "$RUST_IMG:$TAG" 'set -e
     claude --version; rustc --version; cargo --version
     rustup target list --installed | grep -qx wasm32-unknown-unknown
     trunk --version; wasm-bindgen --version; wasm-opt --version
+    sass --version; python3 --version; command -v ping
     node --version; npm --version
     chromium --headless=new --no-sandbox --disable-gpu --dump-dom about:blank >/dev/null
-    test "$(id -u)" = 1000'
+    test "$(id -u)" = 10001'
 
   echo "==> Test port"
   run_in "$PORT_IMG:$TAG" 'set -e
     claude --version; rustc --version; node --version
     java -version; mvn -version
-    test "$(id -u)" = 1000'
+    test "$(id -u)" = 10001'
+
+  echo "==> Test mikrotik"
+  run_in "$MIKROTIK_IMG:$TAG" 'set -e
+    claude --version; rustc --version
+    qemu-system-x86_64 --version; qemu-img --version
+    nix --version
+    test "$(id -u)" = 10001'
 
   echo "==> Alle Smoke-Tests bestanden"
 }
 
 push_all() {
-  for ref in "$BASE_IMG:$CLAUDE_VERSION" "$BASE_IMG:$TAG" "$RUST_IMG:$TAG" "$PORT_IMG:$TAG"; do
+  for ref in "$BASE_IMG:$CLAUDE_VERSION" "$BASE_IMG:$TAG" "$RUST_IMG:$TAG" "$PORT_IMG:$TAG" "$MIKROTIK_IMG:$TAG"; do
     echo "==> Push $ref"
     "$ENGINE" push "$ref"
   done
@@ -113,15 +125,17 @@ show_tags() {
   echo "base=$BASE_IMG:$TAG"
   echo "rust=$RUST_IMG:$TAG"
   echo "port=$PORT_IMG:$TAG"
+  echo "mikrotik=$MIKROTIK_IMG:$TAG"
 }
 
 case "${1:-all}" in
-  all)  build_base; build_rust; build_port ;;
+  all)  build_base; build_rust; build_port; build_mikrotik ;;
   base) build_base ;;
   rust) build_rust ;;
   port) build_port ;;
+  mikrotik) build_mikrotik ;;
   test) smoke_test ;;
   push) push_all ;;
   tags) show_tags ;;
-  *)    die "Unbekanntes Ziel '$1' (all|base|rust|port|test|push|tags)" ;;
+  *)    die "Unbekanntes Ziel '$1' (all|base|rust|port|mikrotik|test|push|tags)" ;;
 esac

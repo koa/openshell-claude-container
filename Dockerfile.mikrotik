@@ -1,0 +1,17 @@
+# Projekt-Image für netbox-provisioner / mikrotik-model:
+# Rust-Image + QEMU für die CHR-Tests. Nix kommt bereits aus dem Basis-Image.
+
+# Default passt zu ./build.sh (lokale Builds); CI überschreibt ihn.
+ARG BASE_IMAGE=localhost/claude-code-rust:dev
+FROM ${BASE_IMAGE}
+
+USER root
+
+# --- QEMU für MikroTik CHR (x86_64) ----------------------------------------
+# Hinweis: In der Sandbox gibt es kein /dev/kvm -> reine Emulation (TCG), langsam.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      qemu-system-x86 qemu-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+USER 10001:10001
+WORKDIR /home/agent
