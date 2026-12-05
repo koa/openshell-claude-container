@@ -16,6 +16,19 @@ RUN : "${CLAUDE_VERSION:?Build-Arg CLAUDE_VERSION fehlt}" \
  && install -m 0755 "$(readlink -f /root/.local/bin/claude)" /usr/local/bin/claude \
  && /usr/local/bin/claude --version | grep -q "${CLAUDE_VERSION}"
 
+# GitHub CLI (für Pull Requests), Version aus versions.env, mit Checksummen-Prüfung
+ARG GH_VERSION
+RUN : "${GH_VERSION:?Build-Arg GH_VERSION fehlt}" \
+ && base="https://github.com/cli/cli/releases/download/v${GH_VERSION}" \
+ && curl -fsSL -o /tmp/gh.tar.gz "${base}/gh_${GH_VERSION}_linux_amd64.tar.gz" \
+ && curl -fsSL -o /tmp/gh_checksums.txt "${base}/gh_${GH_VERSION}_checksums.txt" \
+ && sum="$(grep " gh_${GH_VERSION}_linux_amd64.tar.gz\$" /tmp/gh_checksums.txt | cut -d' ' -f1)" \
+ && test -n "$sum" \
+ && echo "${sum}  /tmp/gh.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/gh.tar.gz -C /tmp \
+ && install -m 0755 "/tmp/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh \
+ && rm -rf /tmp/gh.tar.gz /tmp/gh_checksums.txt "/tmp/gh_${GH_VERSION}_linux_amd64"
+
 # Non-root-User mit der UID, unter der OpenShell den Workload startet (10001)
 RUN userdel -r ubuntu 2>/dev/null || true \
  && useradd -m -u 10001 -s /bin/bash agent

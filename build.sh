@@ -86,6 +86,7 @@ smoke_test() {
     claude --version | grep -q '$CLAUDE_VERSION'
     nix --version
     nix eval --expr '1 + 1' | grep -qx 2
+    gh --version | head -n1
     test \"\$(id -u)\" = 10001"
 
   echo "==> Test rust"

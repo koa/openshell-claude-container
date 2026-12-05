@@ -74,8 +74,10 @@ network_policies:
     binaries:
       - { path: /usr/local/bin/node }
 
-  # Git: Klonen/Fetchen aller Repos von koa (kein Push).
+  # Git: Klonen/Fetchen beliebiger Repos, Pushen nur in Repos von koa.
   # "*" deckt "repo" und "repo.git" ab. Auch Cargo-Git-Abhängigkeiten aus koa/*.
+  # Was tatsächlich gepusht werden darf, begrenzen Token (Repos, Rechte) und
+  # Branch-Schutz auf GitHub (kein Push auf main).
   github_git:
     name: github-git
     endpoints:
@@ -84,12 +86,34 @@ network_policies:
         protocol: rest
         enforcement: enforce
         rules:
-          - allow: { method: GET,  path: "/koa/*/info/refs*" }
-          - allow: { method: POST, path: "/koa/*/git-upload-pack" }
+          # Lesen (clone/fetch): beliebige Accounts
+          - allow: { method: GET,  path: "/*/*/info/refs*" }
+          - allow: { method: POST, path: "/*/*/git-upload-pack" }
+          # Schreiben (push): nur eigener Account – sonst könnte Code mit einem
+          # fremden, eingeschleusten Token in ein fremdes Repo gepusht werden.
+          - allow: { method: POST, path: "/koa/*/git-receive-pack" }
     binaries:
       - { path: /usr/bin/git }
       - { path: /usr/lib/git-core/git-remote-http }
       - { path: /usr/local/rustup/toolchains/*/bin/cargo }
+
+  # GitHub-API für Pull Requests (gh). gh legt PRs über GraphQL an.
+  github_api:
+    name: github-api
+    endpoints:
+      - host: api.github.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow: { method: GET,   path: "/repos/**" }
+          - allow: { method: POST,  path: "/repos/koa/*/pulls" }
+          - allow: { method: PATCH, path: "/repos/koa/*/pulls/*" }
+          - allow: { method: POST,  path: "/repos/koa/*/issues/*/comments" }
+          - allow: { method: GET,   path: "/user" }
+          - allow: { method: POST,  path: "/graphql" }
+    binaries:
+      - { path: /usr/local/bin/gh }
 
   # Nix: Binär-Cache und Flake-Inputs von GitHub (nur lesen)
   nix:
