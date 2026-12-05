@@ -94,6 +94,7 @@ smoke_test() {
     rustup target list --installed | grep -qx wasm32-unknown-unknown
     trunk --version; wasm-bindgen --version; wasm-opt --version
     sass --version; python3 --version; command -v ping
+    pkg-config --modversion libpq
     node --version; npm --version
     chromium --headless=new --no-sandbox --disable-gpu --dump-dom about:blank >/dev/null
     test "$(id -u)" = 10001'
@@ -108,6 +109,7 @@ smoke_test() {
   run_in "$MIKROTIK_IMG:$TAG" 'set -e
     claude --version; rustc --version
     qemu-system-x86_64 --version; qemu-img --version
+    command -v lab-tunnel lab-proxy proxychains4 socat
     nix --version
     test "$(id -u)" = 10001'
 

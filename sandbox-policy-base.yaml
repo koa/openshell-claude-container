@@ -1,0 +1,104 @@
+# Standard-Policy für Claude-Code-Sandboxes (Images claude-code*)
+#
+# Anlegen:   openshell sandbox create ... --policy sandbox-policy-base.yaml
+# Ändern:    nur network_policies im laufenden Betrieb (openshell policy set).
+#            filesystem_policy/landlock sind STATISCH (nur beim Anlegen).
+#
+# Projekt-spezifische Regeln (Lab, weitere Hosts) unten unter network_policies
+# ergänzen. Zum Sichern einer laufenden Policy: openshell policy get <name> --base
+#
+# Die Endpunkte von Claude selbst (api.anthropic.com usw.) kommen aus dem
+# Provider-Profil (claude-code-pro) und stehen deshalb nicht hier.
+
+version: 1
+
+# --- Dateisystem (statisch) ---------------------------------------------------
+# Bewusst grosszügig: Die Absicherung nach aussen machen die Netzwerk-Regeln.
+filesystem_policy:
+  include_workdir: true              # /sandbox (persistentes Volume, HOME)
+  read_only:
+    # System
+    - /bin
+    - /sbin
+    - /usr                           # inkl. /usr/local/bin/claude, node, cargo, rustup-Toolchain
+    - /lib
+    - /lib64
+    - /etc
+    - /proc
+    - /sys/fs/cgroup                 # CPU-Quoten -> korrekte Parallelität für cargo/rustc
+    - /dev/urandom
+    - /dev/random
+    - /var/log
+    # Werkzeuge aus den Images
+    - /opt                           # binaryen (wasm-opt), dart-sass, JDK, Maven
+    - /ms-playwright                 # Playwright-Browser
+    - /home/agent                    # Nix-Profil-Links, Home aus /etc/passwd
+  read_write:
+    - /tmp
+    - /var/tmp
+    - /dev/null
+    - /dev/zero
+    - /dev/shm                       # Chromium/Playwright braucht Shared Memory
+    - /dev/pts                       # Pseudo-Terminals: Nix-Builds (Builder-Log), interaktive Tools
+    - /dev/ptmx
+    - /nix                           # Nix-Store und -Datenbank
+
+landlock:
+  compatibility: best_effort
+
+# --- Netzwerk (dynamisch) -------------------------------------------------------
+network_policies:
+
+  # Claude: Ersteinrichtung / Verbindungsprüfung
+  claude_platform:
+    name: claude-platform
+    endpoints:
+      - { host: platform.claude.com, port: 443, protocol: rest, enforcement: enforce, access: read-write }
+    binaries:
+      - { path: /usr/local/bin/claude }
+
+  # Cargo: Crates von crates.io (nur lesen)
+  crates_io:
+    name: crates-io
+    endpoints:
+      - { host: index.crates.io,  port: 443, protocol: rest, enforcement: enforce, access: read-only }
+      - { host: static.crates.io, port: 443, protocol: rest, enforcement: enforce, access: read-only }
+    binaries:
+      - { path: /usr/local/rustup/toolchains/*/bin/cargo }
+
+  # npm: Pakete für Frontend/Playwright-Projekte (nur lesen)
+  npm_registry:
+    name: npm-registry
+    endpoints:
+      - { host: registry.npmjs.org, port: 443, protocol: rest, enforcement: enforce, access: read-only }
+    binaries:
+      - { path: /usr/local/bin/node }
+
+  # Git: Klonen/Fetchen aller Repos von koa (kein Push).
+  # "*" deckt "repo" und "repo.git" ab. Auch Cargo-Git-Abhängigkeiten aus koa/*.
+  github_git:
+    name: github-git
+    endpoints:
+      - host: github.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow: { method: GET,  path: "/koa/*/info/refs*" }
+          - allow: { method: POST, path: "/koa/*/git-upload-pack" }
+    binaries:
+      - { path: /usr/bin/git }
+      - { path: /usr/lib/git-core/git-remote-http }
+      - { path: /usr/local/rustup/toolchains/*/bin/cargo }
+
+  # Nix: Binär-Cache und Flake-Inputs von GitHub (nur lesen)
+  nix:
+    name: nix
+    endpoints:
+      - { host: cache.nixos.org,     port: 443, protocol: rest, enforcement: enforce, access: read-only }
+      - { host: releases.nixos.org,  port: 443, protocol: rest, enforcement: enforce, access: read-only }
+      - { host: api.github.com,      port: 443, protocol: rest, enforcement: enforce, access: read-only }
+      - { host: codeload.github.com, port: 443, protocol: rest, enforcement: enforce, access: read-only }
+      - { host: github.com,          port: 443, protocol: rest, enforcement: enforce, access: read-only }
+    binaries:
+      - { path: /nix/store/*/bin/nix }
