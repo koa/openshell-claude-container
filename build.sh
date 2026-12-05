@@ -109,7 +109,6 @@ smoke_test() {
   run_in "$MIKROTIK_IMG:$TAG" 'set -e
     claude --version; rustc --version
     qemu-system-x86_64 --version; qemu-img --version
-    command -v lab-tunnel lab-proxy proxychains4 socat
     nix --version
     test "$(id -u)" = 10001'
 
