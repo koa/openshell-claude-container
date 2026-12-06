@@ -86,6 +86,7 @@ smoke_test() {
     claude --version | grep -q '$CLAUDE_VERSION'
     nix --version
     nix eval --expr '1 + 1' | grep -qx 2
+    test \"\$(getent passwd agent | cut -d: -f6)\" = /sandbox
     gh --version | head -n1
     test \"\$(id -u)\" = 10001"
 

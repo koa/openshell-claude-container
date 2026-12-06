@@ -29,9 +29,15 @@ RUN : "${GH_VERSION:?Build-Arg GH_VERSION fehlt}" \
  && install -m 0755 "/tmp/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh \
  && rm -rf /tmp/gh.tar.gz /tmp/gh_checksums.txt "/tmp/gh_${GH_VERSION}_linux_amd64"
 
-# Non-root-User mit der UID, unter der OpenShell den Workload startet (10001)
+# Non-root-User mit der UID, unter der OpenShell den Workload startet (10001).
+# Home in /etc/passwd ist /sandbox (das persistente Volume in OpenShell), damit
+# auch Programme, die nicht $HOME, sondern passwd lesen (Java user.home, ssh,
+# Maven, JetBrains-Backend), dort schreiben. /home/agent bleibt für den
+# Image-Build (Nix-Profil) und als HOME bei lokalen Tests ausserhalb von OpenShell.
 RUN userdel -r ubuntu 2>/dev/null || true \
- && useradd -m -u 10001 -s /bin/bash agent
+ && useradd -M -d /sandbox -u 10001 -s /bin/bash agent \
+ && mkdir -p /home/agent \
+ && chown 10001:10001 /home/agent
 
 # --- Nix (Single-User) -------------------------------------------------------
 # /nix gehört UID 10001. sandbox = false: Nix' eigene Build-Sandbox braucht

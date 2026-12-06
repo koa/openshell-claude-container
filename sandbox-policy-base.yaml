@@ -18,6 +18,7 @@ filesystem_policy:
   include_workdir: true              # /sandbox (persistentes Volume, HOME)
   read_only:
     # System
+    - /
     - /bin
     - /sbin
     - /usr                           # inkl. /usr/local/bin/claude, node, cargo, rustup-Toolchain
@@ -114,6 +115,16 @@ network_policies:
           - allow: { method: POST,  path: "/graphql" }
     binaries:
       - { path: /usr/local/bin/gh }
+  jetbrains:
+    name: jetbrains
+    endpoints:
+      - { host: download.jetbrains.com,       port: 443, protocol: rest, enforcement: enforce, access: read-only }
+      - { host: download-cdn.jetbrains.com,   port: 443, protocol: rest, enforcement: enforce, access: read-only }
+      - { host: data.services.jetbrains.com,  port: 443, protocol: rest, enforcement: enforce, access: read-only }
+      - { host: plugins.jetbrains.com,        port: 443, protocol: rest, enforcement: enforce, access: read-only }
+    binaries:
+      - { path: /usr/bin/curl }
+      - { path: /sandbox/.cache/JetBrains/RemoteDev/dist/*/jbr/bin/java }
 
   # Nix: Binär-Cache und Flake-Inputs von GitHub (nur lesen)
   nix:
