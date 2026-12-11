@@ -1,0 +1,64 @@
+#!/bin/sh
+# Einmalige Einrichtung einer frischen raoa-Sandbox. Mehrfach ausführbar.
+#
+#   raoa-setup            # in der Sandbox ausführen
+#
+# - /sandbox/.profile mit den Umgebungsvariablen für die Sandbox
+# - git über gh mit dem Provider-Token (GITHUB_TOKEN-Platzhalter)
+# - koa/raoa2 nach /sandbox/raoa2 klonen
+# - wasm-bindgen-cli passend zu Cargo.lock des Rust-Clients
+set -eu
+
+REPO_DIR="${RAOA_DIR:-/sandbox/raoa2}"
+PROFILE=/sandbox/.profile
+MARK="# --- raoa-setup ---"
+
+# --- Umgebung -----------------------------------------------------------------
+if ! grep -qF "$MARK" "$PROFILE" 2>/dev/null; then
+  cat >> "$PROFILE" <<EOF
+$MARK
+# Image-ENV kommt in SSH-Sitzungen (VS Code, Gateway) nicht an -> hier setzen
+export XDG_CACHE_HOME=/sandbox/.cache
+export XDG_STATE_HOME=/sandbox/.local/state
+export XDG_CONFIG_HOME=/sandbox/.config
+export XDG_DATA_HOME=/sandbox/.local/share
+export RUSTUP_HOME=/usr/local/rustup
+export CARGO_HOME=/sandbox/.cargo
+export JAVA_HOME=/opt/java
+export MAVEN_HOME=/opt/maven
+export PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+export CHROMIUM_SANDBOX=0
+# Bind auf IPv4-mapped IPv6 (::ffff:127.0.0.1) ist in OpenShell verboten
+export JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true"
+# Eigene cargo-Installationen (wasm-bindgen passend zum Projekt) vor denen im Image
+export PATH=/sandbox/.cargo/bin:/sandbox/bin:/usr/local/cargo/bin:/opt/java/bin:/opt/maven/bin:\$PATH
+EOF
+  echo "raoa-setup: $PROFILE ergänzt"
+fi
+# shellcheck disable=SC1090
+. "$PROFILE"
+
+# --- GitHub -------------------------------------------------------------------
+if [ -n "${GITHUB_TOKEN:-}" ]; then
+  gh auth setup-git
+else
+  echo "raoa-setup: GITHUB_TOKEN fehlt – Provider angehängt? (openshell sandbox provider list)" >&2
+fi
+
+# --- Repository ---------------------------------------------------------------
+if [ ! -d "$REPO_DIR/.git" ]; then
+  gh repo clone koa/raoa2 "$REPO_DIR"
+fi
+
+# --- wasm-bindgen passend zu Cargo.lock ------------------------------------------
+LOCK="$REPO_DIR/raoa-viewer-client-rust/Cargo.lock"
+if [ -f "$LOCK" ]; then
+  want="$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/version = |"/, ""); print; exit}' "$LOCK")"
+  have="$(wasm-bindgen --version 2>/dev/null | awk '{print $2}')"
+  if [ -n "$want" ] && [ "$want" != "$have" ]; then
+    echo "raoa-setup: wasm-bindgen $have -> $want (cargo install)"
+    cargo install --locked wasm-bindgen-cli --version "$want"
+  fi
+fi
+
+echo "raoa-setup: fertig. Dienste: es-dev start / pg-dev start"

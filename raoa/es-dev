@@ -1,0 +1,75 @@
+#!/bin/sh
+# Lokales Elasticsearch für die Entwicklung (nur 127.0.0.1, ohne Security).
+#
+#   es-dev start | stop | status | reset
+#
+# Daten, Logs und eine beschreibbare Kopie der Konfiguration liegen unter
+# $ES_DEV_DIR (Default: /sandbox/.local/share/es-dev) und bleiben über
+# Neustarts der Sandbox erhalten. Heap über ES_HEAP (Default 2g).
+set -eu
+
+ES_HOME=/opt/elasticsearch
+BASE="${ES_DEV_DIR:-/sandbox/.local/share/es-dev}"
+PIDFILE="$BASE/es.pid"
+URL="http://127.0.0.1:9200"
+HEAP="${ES_HEAP:-2g}"
+
+running() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
+
+case "${1:-status}" in
+  start)
+    if running; then echo "es-dev: läuft bereits (PID $(cat "$PIDFILE"))"; exit 0; fi
+    mkdir -p "$BASE/data" "$BASE/logs"
+    # /opt ist schreibgeschützt, Elasticsearch schreibt aber in sein config-Verzeichnis
+    [ -d "$BASE/config" ] || cp -r "$ES_HOME/config" "$BASE/config"
+    # Ohne festen Heap nimmt Elasticsearch die Hälfte des Node-RAMs.
+    # JAVA_TOOL_OPTIONS stört den Launcher; IPv4 wegen der Sandbox (Bind auf ::ffff:… schlägt fehl).
+    env -u JAVA_TOOL_OPTIONS \
+      ES_PATH_CONF="$BASE/config" \
+      ES_JAVA_OPTS="-Xms${HEAP} -Xmx${HEAP} -Djava.net.preferIPv4Stack=true" \
+      "$ES_HOME/bin/elasticsearch" -d -p "$PIDFILE" \
+        -Epath.data="$BASE/data" -Epath.logs="$BASE/logs" \
+        -Ediscovery.type=single-node \
+        -Enetwork.host=127.0.0.1 -Ehttp.port=9200 \
+        -Expack.security.enabled=false \
+        -Expack.ml.enabled=false \
+        -Eingest.geoip.downloader.enabled=false
+    i=0
+    until curl -fsS "$URL/_cluster/health?wait_for_status=yellow&timeout=5s" >/dev/null 2>&1; do
+      i=$((i + 1))
+      if [ "$i" -ge 36 ]; then
+        echo "es-dev: nicht bereit nach 3 Minuten, siehe $BASE/logs" >&2
+        exit 1
+      fi
+      sleep 5
+    done
+    echo "es-dev: bereit auf $URL"
+    ;;
+  stop)
+    if running; then
+      kill "$(cat "$PIDFILE")"
+      while running; do sleep 1; done
+      echo "es-dev: gestoppt"
+    else
+      echo "es-dev: läuft nicht"
+    fi
+    ;;
+  status)
+    if running; then
+      echo "es-dev: läuft (PID $(cat "$PIDFILE"))"
+      curl -fsS "$URL/_cat/health?v" || true
+    else
+      echo "es-dev: läuft nicht"
+      exit 3
+    fi
+    ;;
+  reset)
+    "$0" stop || true
+    rm -rf "$BASE/data"
+    echo "es-dev: Daten gelöscht (Konfiguration bleibt)"
+    ;;
+  *)
+    echo "Verwendung: es-dev start|stop|status|reset" >&2
+    exit 2
+    ;;
+esac

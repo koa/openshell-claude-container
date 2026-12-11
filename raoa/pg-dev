@@ -1,0 +1,47 @@
+#!/bin/sh
+# Lokales PostgreSQL für die Entwicklung (nur 127.0.0.1:5432, trust-Login).
+#
+#   pg-dev start | stop | status | reset
+#
+# Cluster unter $PG_DEV_DIR (Default: /sandbox/.local/share/pg-dev).
+# Verbindung: postgres://postgres@127.0.0.1:5432/postgres
+set -eu
+
+PGBIN="$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n1)"
+BASE="${PG_DEV_DIR:-/sandbox/.local/share/pg-dev}"
+PGDATA="$BASE/data"
+export PGDATA
+
+case "${1:-status}" in
+  start)
+    mkdir -p "$BASE"
+    if [ ! -f "$PGDATA/PG_VERSION" ]; then
+      "$PGBIN/initdb" -U postgres --auth=trust --encoding=UTF8 --locale=C.UTF-8 >/dev/null
+    fi
+    if "$PGBIN/pg_ctl" status >/dev/null 2>&1; then echo "pg-dev: läuft bereits"; exit 0; fi
+    # Socket nach /tmp: /var/run/postgresql ist in der Sandbox nicht beschreibbar
+    "$PGBIN/pg_ctl" -w -l "$BASE/postgres.log" \
+      -o "-c listen_addresses=127.0.0.1 -c port=5432 -c unix_socket_directories=/tmp" start >/dev/null
+    echo "pg-dev: bereit auf postgres://postgres@127.0.0.1:5432/postgres"
+    ;;
+  stop)
+    if "$PGBIN/pg_ctl" status >/dev/null 2>&1; then
+      "$PGBIN/pg_ctl" -w stop >/dev/null
+      echo "pg-dev: gestoppt"
+    else
+      echo "pg-dev: läuft nicht"
+    fi
+    ;;
+  status)
+    "$PGBIN/pg_ctl" status || exit 3
+    ;;
+  reset)
+    "$0" stop || true
+    rm -rf "$PGDATA"
+    echo "pg-dev: Cluster gelöscht"
+    ;;
+  *)
+    echo "Verwendung: pg-dev start|stop|status|reset" >&2
+    exit 2
+    ;;
+esac

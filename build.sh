@@ -2,7 +2,7 @@
 # Baut die Sandbox-Images lokal oder in CI – identisch.
 #
 #   ./build.sh                # alle drei bauen (base -> rust -> port)
-#   ./build.sh base|rust|port|mikrotik # nur eine Stufe (setzt vorherige Stufe voraus)
+#   ./build.sh base|rust|port|mikrotik|raoa # nur eine Stufe (setzt vorherige Stufe voraus)
 #   ./build.sh test           # Smoke-Tests gegen die gebauten Images
 #   ./build.sh push           # Images pushen (vorher podman login)
 #   ./build.sh tags           # zeigt die Image-Referenzen
@@ -27,6 +27,7 @@ BASE_IMG="${IMAGE_PREFIX}/claude-code"
 RUST_IMG="${IMAGE_PREFIX}/claude-code-rust"
 PORT_IMG="${IMAGE_PREFIX}/claude-code-port"
 MIKROTIK_IMG="${IMAGE_PREFIX}/claude-code-mikrotik"
+RAOA_IMG="${IMAGE_PREFIX}/claude-code-raoa"
 
 die() { echo "Fehler: $*" >&2; exit 1; }
 
@@ -77,6 +78,7 @@ build_base() {
 build_rust() { build Dockerfile.rust "$RUST_IMG" "$BASE_IMG:$TAG"; }
 build_port() { build Dockerfile.port "$PORT_IMG" "$RUST_IMG:$TAG"; }
 build_mikrotik() { build Dockerfile.mikrotik "$MIKROTIK_IMG" "$RUST_IMG:$TAG"; }
+build_raoa() { build Dockerfile.raoa "$RAOA_IMG" "$PORT_IMG:$TAG"; }
 
 run_in() { "$ENGINE" run --rm --entrypoint bash "$1" -lc "$2"; }
 
@@ -114,11 +116,25 @@ smoke_test() {
     nix --version
     test "$(id -u)" = 10001'
 
+  echo "==> Test raoa"
+  run_in "$RAOA_IMG:$TAG" 'set -e
+    claude --version; java -version; mvn -version; trunk --version
+    command -v dcraw; ffmpeg -version | head -n1; convert -version | head -n1
+    exiftool -ver
+    /opt/elasticsearch/bin/elasticsearch --version
+    ES_DEV_DIR=/tmp/es-test ES_HEAP=512m es-dev start
+    curl -fsS http://127.0.0.1:9200/ | grep -q "\"number\""
+    ES_DEV_DIR=/tmp/es-test es-dev stop
+    PG_DEV_DIR=/tmp/pg-test pg-dev start
+    psql -h 127.0.0.1 -U postgres -tAc "select 1" | grep -qx 1
+    PG_DEV_DIR=/tmp/pg-test pg-dev stop
+    test "$(id -u)" = 10001'
+
   echo "==> Alle Smoke-Tests bestanden"
 }
 
 push_all() {
-  for ref in "$BASE_IMG:$CLAUDE_VERSION" "$BASE_IMG:$TAG" "$RUST_IMG:$TAG" "$PORT_IMG:$TAG" "$MIKROTIK_IMG:$TAG"; do
+  for ref in "$BASE_IMG:$CLAUDE_VERSION" "$BASE_IMG:$TAG" "$RUST_IMG:$TAG" "$PORT_IMG:$TAG" "$MIKROTIK_IMG:$TAG" "$RAOA_IMG:$TAG"; do
     echo "==> Push $ref"
     "$ENGINE" push "$ref"
   done
@@ -129,16 +145,18 @@ show_tags() {
   echo "rust=$RUST_IMG:$TAG"
   echo "port=$PORT_IMG:$TAG"
   echo "mikrotik=$MIKROTIK_IMG:$TAG"
+  echo "raoa=$RAOA_IMG:$TAG"
 }
 
 case "${1:-all}" in
-  all)  build_base; build_rust; build_port; build_mikrotik ;;
+  all)  build_base; build_rust; build_port; build_mikrotik; build_raoa ;;
   base) build_base ;;
   rust) build_rust ;;
   port) build_port ;;
   mikrotik) build_mikrotik ;;
+  raoa) build_raoa ;;
   test) smoke_test ;;
   push) push_all ;;
   tags) show_tags ;;
-  *)    die "Unbekanntes Ziel '$1' (all|base|rust|port|mikrotik|test|push|tags)" ;;
+  *)    die "Unbekanntes Ziel '$1' (all|base|rust|port|mikrotik|raoa|test|push|tags)" ;;
 esac

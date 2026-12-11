@@ -1,0 +1,48 @@
+# raoa-Image: Portierungs-Image (Java 21, Maven, Rust/Yew, Node, Playwright)
+# + Medienwerkzeuge des media-processors + Elasticsearch 9 + PostgreSQL
+#
+# Für das Foto-Archiv koa/raoa2: Upgrade auf Spring Boot 4 / Elasticsearch 9
+# und schrittweise Migration nach Rust (optional mit Postgres als Index).
+
+# Default passt zu ./build.sh (lokale Builds); CI überschreibt ihn.
+ARG BASE_IMAGE=localhost/claude-code-port:dev
+FROM ${BASE_IMAGE}
+
+USER root
+# Root-Schritte nicht ins Home von agent schreiben lassen
+ENV HOME=/root
+# Alle RUN-Befehle sind POSIX-sh (Podman ignoriert SHELL im OCI-Format).
+
+# --- Medienwerkzeuge -------------------------------------------------------
+# dcraw, ffmpeg, convert: ruft der media-processor als externe Programme auf.
+# exiftool: Referenz zum Vergleichen der Metadaten (Tika vs. Rust-Bibliotheken).
+# postgresql: lokale Instanz für eine mögliche Postgres-Variante des Index.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      dcraw ffmpeg imagemagick libimage-exiftool-perl \
+      postgresql postgresql-contrib \
+ && rm -rf /var/lib/apt/lists/*
+
+# --- Elasticsearch 9 (Tarball mit eigenem JDK, SHA-512-Prüfung) ------------
+ARG ES_VERSION
+RUN : "${ES_VERSION:?Build-Arg ES_VERSION fehlt}" \
+ && base="https://artifacts.elastic.co/downloads/elasticsearch" \
+ && file="elasticsearch-${ES_VERSION}-linux-x86_64.tar.gz" \
+ && cd /tmp \
+ && curl -fsSLO "${base}/${file}" \
+ && curl -fsSLO "${base}/${file}.sha512" \
+ && sha512sum -c "${file}.sha512" \
+ && tar -xzf "${file}" -C /opt --no-same-owner \
+ && chmod -R a+rX "/opt/elasticsearch-${ES_VERSION}" \
+ && ln -s "/opt/elasticsearch-${ES_VERSION}" /opt/elasticsearch \
+ && rm -f "${file}" "${file}.sha512"
+
+# Start-Skripte für die lokalen Dienste (Daten auf dem Sandbox-Volume)
+COPY raoa/es-dev raoa/pg-dev raoa/raoa-setup /usr/local/bin/
+RUN chmod 0755 /usr/local/bin/es-dev /usr/local/bin/pg-dev /usr/local/bin/raoa-setup
+
+# Falls doch etwas im Home von agent gelandet ist: Besitz korrigieren
+RUN chown -R 10001:10001 /home/agent
+ENV HOME=/home/agent
+USER 10001:10001
+WORKDIR /home/agent

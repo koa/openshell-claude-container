@@ -1,0 +1,173 @@
+# Policy für die raoa-Sandbox (Foto-Archiv koa/raoa2, Image claude-code-raoa)
+#
+# = sandbox-policy-base.yaml + Abschnitt "raoa" am Ende.
+#
+# Anlegen:   openshell sandbox create --name raoa --policy raoa-policy.yaml \
+#              --provider my-claude --provider github-raoa ...
+# Ändern:    nur network_policies im laufenden Betrieb (openshell policy set).
+#
+# WICHTIG: Keine Ebene-4-Freigaben (ohne protocol: rest) für github.com oder
+# api.github.com genehmigen. Sie blockieren den GitHub-Provider
+# ("rejecting uninspected credentialed endpoint").
+
+version: 1
+
+# --- Dateisystem (statisch) ---------------------------------------------------
+# Bewusst grosszügig: Die Absicherung nach aussen machen die Netzwerk-Regeln.
+filesystem_policy:
+  include_workdir: true              # /sandbox (persistentes Volume, HOME)
+  read_only:
+    # System
+    - /bin
+    - /sbin
+    - /usr                           # inkl. /usr/local/bin/claude, node, cargo, rustup-Toolchain
+    - /lib
+    - /lib64
+    - /etc
+    - /proc
+    - /sys/fs/cgroup                 # CPU-Quoten -> korrekte Parallelität für cargo/rustc
+    - /dev/urandom
+    - /dev/random
+    - /var/log
+    # Werkzeuge aus den Images
+    - /opt                           # binaryen (wasm-opt), dart-sass, JDK, Maven
+    - /ms-playwright                 # Playwright-Browser
+    - /home/agent                    # Nix-Profil-Links, Home aus /etc/passwd
+  read_write:
+    - /tmp
+    - /var/tmp
+    - /dev/null
+    - /dev/zero
+    - /dev/shm                       # Chromium/Playwright braucht Shared Memory
+    - /dev/pts                       # Pseudo-Terminals: Nix-Builds (Builder-Log), interaktive Tools
+    - /dev/ptmx
+    - /nix                           # Nix-Store und -Datenbank
+
+landlock:
+  compatibility: best_effort
+
+# --- Netzwerk (dynamisch) -------------------------------------------------------
+network_policies:
+
+  # Claude: Ersteinrichtung / Verbindungsprüfung
+  claude_platform:
+    name: claude-platform
+    endpoints:
+      - { host: platform.claude.com, port: 443, protocol: rest, enforcement: enforce, access: read-write }
+    binaries:
+      - { path: /usr/local/bin/claude }
+
+  # Cargo: Crates von crates.io (nur lesen)
+  crates_io:
+    name: crates-io
+    endpoints:
+      - { host: index.crates.io,  port: 443, protocol: rest, enforcement: enforce, access: read-only }
+      - { host: static.crates.io, port: 443, protocol: rest, enforcement: enforce, access: read-only }
+    binaries:
+      - { path: /usr/local/rustup/toolchains/*/bin/cargo }
+
+  # npm: Pakete für Frontend/Playwright-Projekte (nur lesen)
+  npm_registry:
+    name: npm-registry
+    endpoints:
+      - { host: registry.npmjs.org, port: 443, protocol: rest, enforcement: enforce, access: read-only }
+    binaries:
+      - { path: /usr/local/bin/node }
+
+  # Git: Klonen/Fetchen beliebiger Repos, Pushen nur in Repos von koa.
+  # "*" deckt "repo" und "repo.git" ab. Auch Cargo-Git-Abhängigkeiten aus koa/*.
+  # Was tatsächlich gepusht werden darf, begrenzen Token (Repos, Rechte) und
+  # Branch-Schutz auf GitHub (kein Push auf main).
+  github_git:
+    name: github-git
+    endpoints:
+      - host: github.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          # Lesen (clone/fetch): beliebige Accounts
+          - allow: { method: GET,  path: "/*/*/info/refs*" }
+          - allow: { method: POST, path: "/*/*/git-upload-pack" }
+          # Schreiben (push): nur eigener Account – sonst könnte Code mit einem
+          # fremden, eingeschleusten Token in ein fremdes Repo gepusht werden.
+          - allow: { method: POST, path: "/koa/*/git-receive-pack" }
+    binaries:
+      - { path: /usr/bin/git }
+      - { path: /usr/lib/git-core/git-remote-http }
+      - { path: /usr/local/rustup/toolchains/*/bin/cargo }
+
+  # GitHub-API für Pull Requests (gh). gh legt PRs über GraphQL an.
+  github_api:
+    name: github-api
+    endpoints:
+      - host: api.github.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow: { method: GET,   path: "/repos/**" }
+          - allow: { method: POST,  path: "/repos/koa/*/pulls" }
+          - allow: { method: PATCH, path: "/repos/koa/*/pulls/*" }
+          - allow: { method: POST,  path: "/repos/koa/*/issues/*/comments" }
+          - allow: { method: GET,   path: "/user" }
+          - allow: { method: POST,  path: "/graphql" }
+    binaries:
+      - { path: /usr/local/bin/gh }
+
+  # Nix: Binär-Cache und Flake-Inputs von GitHub (nur lesen)
+  nix:
+    name: nix
+    endpoints:
+      - { host: cache.nixos.org,     port: 443, protocol: rest, enforcement: enforce, access: read-only }
+      - { host: releases.nixos.org,  port: 443, protocol: rest, enforcement: enforce, access: read-only }
+      - { host: api.github.com,      port: 443, protocol: rest, enforcement: enforce, access: read-only }
+      - { host: codeload.github.com, port: 443, protocol: rest, enforcement: enforce, access: read-only }
+      - { host: github.com,          port: 443, protocol: rest, enforcement: enforce, access: read-only }
+    binaries:
+      - { path: /nix/store/*/bin/nix }
+
+  # ============================================================================
+  # raoa
+  # ============================================================================
+
+  # Maven: Abhängigkeiten und Plugins (nur lesen). Maven läuft als JDK-java.
+  # nodejs.org: frontend-maven-plugin lädt Node 18 für den Angular-Client.
+  # Nexus: eigene Artefakte; ohne Zugangsdaten nur, wenn das Repo öffentlich ist.
+  maven:
+    name: maven
+    endpoints:
+      - { host: repo.maven.apache.org,    port: 443, protocol: rest, enforcement: enforce, access: read-only }
+      - { host: repo1.maven.org,          port: 443, protocol: rest, enforcement: enforce, access: read-only }
+      - { host: repo.spring.io,           port: 443, protocol: rest, enforcement: enforce, access: read-only }
+      - { host: repo.eclipse.org,         port: 443, protocol: rest, enforcement: enforce, access: read-only }
+      - { host: nexus.berg-turbenthal.ch, port: 443, protocol: rest, enforcement: enforce, access: read-only }
+      - { host: nodejs.org,               port: 443, protocol: rest, enforcement: enforce, access: read-only }
+    binaries:
+      - { path: /opt/java/bin/java }
+
+  # npm des Node, den Maven für den Angular-Client nach target/node legt
+  npm_frontend_maven:
+    name: npm-frontend-maven
+    endpoints:
+      - { host: registry.npmjs.org, port: 443, protocol: rest, enforcement: enforce, access: read-only }
+    binaries:
+      - { path: /sandbox/raoa2/raoa-viewer-client/target/node/node }
+
+  # Google-JWKs zum Prüfen der Login-Tokens (raoa-viewer, Profil dev)
+  google_jwks:
+    name: google-jwks
+    endpoints:
+      - { host: www.googleapis.com, port: 443, protocol: rest, enforcement: enforce, access: read-only }
+    binaries:
+      - { path: /opt/java/bin/java }
+
+  # Optional: Trunk-Dev-Server leitet /graphql, /config, /rest an die PRODUKTION
+  # weiter (Trunk.toml). Nur freischalten, wenn Entwicklungs-Builds echte
+  # Daten sehen dürfen. trunk liegt nach "cargo install trunk" (Maven) hier:
+  # trunk_proxy_prod:
+  #   name: trunk-proxy-prod
+  #   endpoints:
+  #     - { host: photos.teamkoenig.ch, port: 443, protocol: rest, enforcement: enforce, access: read-write }
+  #   binaries:
+  #     - { path: /sandbox/.cargo/bin/trunk }
